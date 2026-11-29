@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>PulseNet — UDP Telemetry & Autonomous SRE Monitor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans p-6">
+  <div class="max-w-7xl mx-auto space-y-6">
+    <!-- Header -->
+    <div class="flex flex-wrap justify-between items-center border-b border-slate-800 pb-4 gap-3">
+      <div>
+        <h1 class="text-2xl font-bold text-cyan-400">PulseNet — Adaptive UDP Telemetry & Stale-State Guard</h1>
+        <p class="text-sm text-slate-400">Solving Telemetry Congestion & Out-of-Order State Corruption over Connectionless SOCK_DGRAM</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="px-3 py-1 rounded-full text-xs font-semibold bg-purple-950 border border-purple-700 text-purple-300">Autonomous SRE Agent: Active</span>
+        <span class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-950 border border-emerald-700 text-emerald-300">UDP Port 9999</span>
+      </div>
+    </div>
+
+    <!-- Node Status Cards -->
+    <div id="nodes-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+    <!-- Live Byte-Level UDP Datagram Anatomy Visualizer -->
+    <div class="bg-slate-900 border border-cyan-900/60 rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap justify-between items-center gap-2">
+        <h2 class="text-sm font-semibold text-cyan-400">Inside the Live UDP Datagram (Real-Time Packet Anatomy)</h2>
+        <span id="anatomy-hex" class="font-mono text-xs bg-slate-950 px-2.5 py-1 rounded border border-slate-800 text-slate-400">Header Hex: waiting...</span>
+      </div>
+      <div id="anatomy-box" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono"></div>
+    </div>
+
+    <!-- Middle: Dual-Node Chart & Chaos Controls -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="flex justify-between items-center mb-2">
+          <h2 class="text-sm font-semibold text-slate-300">Sanitized Live Telemetry Stream (Stale Out-of-Order Packets Blocked)</h2>
+          <span class="text-xs text-slate-500">Node 1 vs Node 2 CPU %</span>
+        </div>
+        <canvas id="telemetryChart" height="115"></canvas>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+        <h2 class="text-sm font-semibold text-amber-400">UDP Network Chaos Simulator (Node 1)</h2>
+        
+        <div>
+          <label class="text-xs flex justify-between">
+            <span>Simulated Packet Loss</span>
+            <span id="loss-val" class="font-mono text-amber-400">0%</span>
+          </label>
+          <input id="loss-slider" type="range" min="0" max="0.5" step="0.05" value="0" class="w-full accent-amber-500 mt-1" />
+        </div>
+
+        <div>
+          <label class="text-xs flex justify-between">
+            <span>Simulated Jitter</span>
+            <span id="jitter-val" class="font-mono text-amber-400">0 ms</span>
+          </label>
+          <input id="jitter-slider" type="range" min="0" max="150" step="10" value="0" class="w-full accent-amber-500 mt-1" />
+        </div>
+
+        <div class="space-y-2 pt-1">
+          <button onclick="applyChaos()" class="w-full bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded-lg text-xs transition">
+            Apply Loss & Jitter (Triggers AI Congestion Control)
+          </button>
+          <button onclick="triggerOutOfOrder()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2 rounded-lg text-xs transition">
+            Trigger Out-of-Order Burst (Tests Stale-Packet Guard)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom: Autonomous Agent & Color-Coded Datagram Inspector -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-slate-900 border border-purple-900/50 rounded-xl p-4">
+        <h2 class="text-sm font-semibold text-purple-400 mb-3">Autonomous SRE Agent Decisions & UDP Controls</h2>
+        <div id="ai-logs" class="space-y-3 max-h-64 overflow-y-auto text-xs">
+          <div class="text-slate-500 italic">Monitoring UDP links every 6s... Inject >10% packet loss on Node 1 to trigger autonomous compression & throttling.</div>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <h2 class="text-sm font-semibold text-cyan-400 mb-3">Live UDP Datagram & Sequence Inspector</h2>
+        <div id="packet-logs" class="font-mono text-xs space-y-1 max-h-64 overflow-y-auto"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const ctx = document.getElementById('telemetryChart').getContext('2d');
+    const chart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Node 1 CPU % (Target)',
+            data: [],
+            borderColor: '#22d3ee',
+            tension: 0.3,
+            fill: false
+          },
+          {
+            label: 'Node 2 CPU % (Baseline)',
+            data: [],
+            borderColor: '#c084fc',
+            tension: 0.3,
+            fill: false
+          }
+        ]
+      },
+      options: { animation: false, scales: { y: { min: 0, max: 100 } } }
+    });
+
+    const lossSlider = document.getElementById('loss-slider');
+    const jitterSlider = document.getElementById('jitter-slider');
+    lossSlider.oninput = () => document.getElementById('loss-val').innerText = Math.round(lossSlider.value * 100) + '%';
+    jitterSlider.oninput = () => document.getElementById('jitter-val').innerText = jitterSlider.value + ' ms';
+
+    async function applyChaos() {
+      await fetch(`/chaos/1?loss=${lossSlider.value}&jitter=${jitterSlider.value}`, { method: 'POST' });
+    }
+
+    async function triggerOutOfOrder() {
+      await fetch(`/chaos/1/out-of-order`, { method: 'POST' });
+    }
+
+    const levelColors = {
+      info: 'text-slate-300',
+      warn: 'text-amber-400 font-semibold',
+      error: 'text-rose-400 font-semibold',
+      success: 'text-emerald-400'
+    };
+
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+
+      // Render Node Cards
+      const grid = document.getElementById('nodes-grid');
+      grid.innerHTML = '';
+      Object.entries(data.nodes).forEach(([nid, node]) => {
+        const total = node.received_count + node.dropped_count;
+        const lossPct = total > 0 ? ((node.dropped_count / total) * 100).toFixed(1) : '0.0';
+        grid.innerHTML += `
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+            <div class="flex justify-between items-start">
+              <div>
+                <div class="text-xs text-slate-400">UDP Edge Node #${nid} • Rate: <span class="text-white font-semibold">${node.latest_payload.hz || 1.0} Hz</span></div>
+                <div class="text-xl font-bold text-white mt-1">CPU: ${node.latest_payload.cpu || 0}% | Temp: ${node.latest_payload.temp || 0}°C</div>
+                <div class="text-xs text-cyan-400 mt-1">Payload Size: ${node.byte_size}B • One-Way Latency: ${node.latency_ms} ms</div>
+              </div>
+              <div class="text-right">
+                <div class="text-xs text-slate-400">Packet Loss</div>
+                <div class="text-2xl font-mono font-bold ${lossPct > 10 ? 'text-rose-500' : 'text-emerald-400'}">${lossPct}%</div>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-center text-xs font-mono">
+              <div class="bg-slate-950 rounded py-1 text-emerald-400">Recv: ${node.received_count}</div>
+              <div class="bg-slate-950 rounded py-1 text-rose-400">Drop: ${node.dropped_count}</div>
+              <div class="bg-slate-950 rounded py-1 text-amber-400" title="Late out-of-order packets blocked from corrupting the graph">Stale Blocked: ${node.stale_prevented}</div>
+            </div>
+          </div>
+        `;
+      });
+
+      // Render Live UDP Datagram Anatomy
+      if (data.anatomy && data.anatomy.seq_num) {
+        const a = data.anatomy;
+        document.getElementById('anatomy-hex').innerText = `14B Header Raw Hex: ${a.raw_hex_preview}`;
+        document.getElementById('anatomy-box').innerHTML = `
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+            <div class="text-slate-400 font-semibold mb-1">1. OS UDP Header (8 Bytes — RFC 768)</div>
+            <div class="text-slate-300">Src Port: <span class="text-cyan-300">${a.src_port}</span> → Dst Port: <span class="text-cyan-300">${a.dst_port}</span></div>
+            <div class="text-slate-300">Total UDP Length: <span class="text-cyan-300">${a.udp_total_len} bytes</span></div>
+            <div class="text-slate-500 mt-1">Stateless: No Seq #, No ACK, No Retransmit</div>
+          </div>
+          <div class="bg-slate-950 border border-purple-900/50 rounded-lg p-3">
+            <div class="text-purple-400 font-semibold mb-1">2. Custom Binary Header (14 Bytes — !BBId)</div>
+            <div class="text-slate-300">Type: <span class="text-purple-300">${a.pkt_type_hex}</span> | Node: <span class="text-purple-300">#${a.node_id}</span></div>
+            <div class="text-slate-300">Seq #: <span class="text-emerald-400 font-bold">#${a.seq_num}</span> (Enables Order Guard)</div>
+            <div class="text-slate-300">Timestamp: <span class="text-slate-400">${a.timestamp_ms} ms</span></div>
+          </div>
+          <div class="bg-slate-950 border border-emerald-900/50 rounded-lg p-3 overflow-hidden">
+            <div class="text-emerald-400 font-semibold mb-1">3. Telemetry Payload (${a.payload_bytes} Bytes)</div>
+            <div class="text-slate-300 break-all">${a.payload_json}</div>
+          </div>
+        `;
+      }
+
+      // Update Dual-Line Chart
+      if (data.nodes['1'] && data.nodes['1'].history) {
+        chart.data.labels = data.nodes['1'].history.map(h => h.t);
+        chart.data.datasets[0].data = data.nodes['1'].history.map(h => h.cpu);
+      }
+      if (data.nodes['2'] && data.nodes['2'].history) {
+        chart.data.datasets[1].data = data.nodes['2'].history.map(h => h.cpu);
+      }
+      chart.update();
+
+      // Update AI Logs
+      if (data.ai_logs.length > 0) {
+        const aiDiv = document.getElementById('ai-logs');
+        aiDiv.innerHTML = data.ai_logs.slice().reverse().map(log => `
+          <div class="bg-slate-950 border border-purple-800/40 rounded p-2.5">
+            <div class="text-purple-300 font-semibold">[${log.time}] ${log.action}</div>
+            <div class="text-slate-400 mt-1">${log.thought}</div>
+          </div>
+        `).join('');
+      }
+
+      // Update Packet Inspector
+      const pktDiv = document.getElementById('packet-logs');
+      pktDiv.innerHTML = data.packet_logs.slice().reverse().map(l => `
+        <div class="${levelColors[l.level] || 'text-slate-300'}">[${l.time}] ${l.msg}</div>
+      `).join('');
+    };
+  </script>
+</body>
+</html>
