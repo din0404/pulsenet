@@ -20,7 +20,8 @@ def run_node(node_id: int):
     simulated_jitter_ms = 0
 
     # Out-of-order simulation state
-    ooo_remaining = 0          # How many subsequent packets to send before releasing held packet
+    ooo_burst_count = 0        # Number of out-of-order events left in current storm
+    ooo_wait_ticks = 0         # How many newer packets to let pass before releasing held packet
     held_packet = None         # Stores (seq_num, raw_datagram) to release late
 
     print(f"[Node {node_id}] Streaming UDP packets to {SERVER_IP}:{SERVER_PORT} at 1 Hz...")
@@ -44,8 +45,8 @@ def run_node(node_id: int):
                 if "simulated_jitter_ms" in cmd:
                     simulated_jitter_ms = int(cmd["simulated_jitter_ms"])
                 if cmd.get("trigger_ooo"):
-                    ooo_remaining = 2  # Hold next packet, let 2 newer packets pass it!
-                    print(f"[Node {node_id}] [CHAOS] Out-of-order burst armed!")
+                    ooo_burst_count = 4  # Arm a 4-packet out-of-order storm!
+                    print(f"[Node {node_id}] [CHAOS] Out-of-order storm armed (4 packets)!")
 
                 print(f"[Node {node_id}] Applied UDP Control (cmd_id={pkt['seq']}): {cmd}")
 
@@ -71,10 +72,16 @@ def run_node(node_id: int):
 
             raw_datagram = pack_packet(PKT_TELEMETRY, node_id, seq_num, payload)
 
-            # Out-of-Order Logic: Hold current packet, let next 2 go ahead, then release it late
-            if ooo_remaining == 2 and held_packet is None:
+            # High jitter (>= 80ms) also triggers occasional natural out-of-order reroutes
+            if simulated_jitter_ms >= 80 and held_packet is None and ooo_burst_count == 0:
+                if random.random() < (simulated_jitter_ms / 300.0):
+                    ooo_burst_count = 1
+
+            # Out-of-Order Logic: Hold 1 packet, let 1 newer packet pass it, then release late
+            if ooo_burst_count > 0 and held_packet is None:
                 held_packet = (seq_num, raw_datagram)
-                ooo_remaining -= 1
+                ooo_wait_ticks = 1
+                ooo_burst_count -= 1
                 print(f"[Node {node_id}] [HOLDING] Seq #{seq_num} in buffer to simulate network reroute...")
             else:
                 # Normal send (with optional simulated drop & jitter)
@@ -87,8 +94,8 @@ def run_node(node_id: int):
 
                 # Check if it's time to release the held packet out of order
                 if held_packet is not None:
-                    if ooo_remaining > 0:
-                        ooo_remaining -= 1
+                    if ooo_wait_ticks > 0:
+                        ooo_wait_ticks -= 1
                     else:
                         late_seq, late_bytes = held_packet
                         held_packet = None
